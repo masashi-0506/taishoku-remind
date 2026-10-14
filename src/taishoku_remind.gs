@@ -146,3 +146,175 @@ var TRM_CORE = (function () {
     parsePeople: parsePeople, groupBySm: groupBySm, buildMessage: buildMessage
   };
 })();
+
+/** シート・Chatwork・予約につなぐ部分 */
+var TRM_APP = (function () {
+  'use strict';
+
+  var BOOK_ID = '1FckzOkJZy1pwP5n7Ra60M86NFGMCOwaoJzcbPSCDZQI';
+  var SHEET_URL = 'https://docs.google.com/spreadsheets/d/' + BOOK_ID + '/edit?gid=1595668154';
+  var MASTER = '派遣スタッフマスタ', PEOPLE = '週次_担当者', CONFIG = '週次_設定';
+  var HEADER_ROW = 3;
+  var ROOM_ID = '372792909';        // 週次の担当者ルーム
+  var ERROR_ROOM_ID = '450349792';  // アプリのエラー（すべて）
+  var TZ = 'Asia/Tokyo';
+  var TOKEN_KEY = 'TRM_AI_TOKEN', DONE_KEY = 'TRM_LAST_DONE', HANDLER = 'TRM_run';
+  var API = 'https://api.chatwork.com/v2';
+
+  function sp() { return PropertiesService.getScriptProperties(); }
+  function up() { return PropertiesService.getUserProperties(); }
+  function roomId() { return sp().getProperty('TRM_ROOM_ID') || ROOM_ID; }
+  function errorRoomId() { return sp().getProperty('CHATWORK_ERROR_ROOM_ID') || ERROR_ROOM_ID; }
+  function today() { return Utilities.formatDate(new Date(), TZ, 'yyyy-MM-dd'); }
+  function log(s) { console.log(s); return s; }
+
+  function token() {
+    var t = up().getProperty(TOKEN_KEY);
+    if (!t) throw new Error('AI業務通知の鍵がしまわれていません（先に TRM_storeToken を動かしてください）');
+    return t;
+  }
+
+  /** Chatwork API。200番台以外は止める（返事の本文はエラーに入れない） */
+  function api(method, path, body) {
+    var opt = { method: method, headers: { 'X-ChatWorkToken': token() }, muteHttpExceptions: true };
+    if (body !== undefined) opt.payload = { body: body };
+    var res = UrlFetchApp.fetch(API + path, opt);
+    var code = res.getResponseCode();
+    if (code < 200 || code >= 300) {
+      throw new Error((method === 'post' ? 'Chatwork に送れませんでした' : 'Chatwork から読めませんでした') + '（HTTP ' + code + '）');
+    }
+    return JSON.parse(res.getContentText() || 'null');
+  }
+
+  function book() { return SpreadsheetApp.openById(BOOK_ID); }
+  function sheet(ss, name) {
+    var sh = ss.getSheetByName(name);
+    if (!sh) throw new Error('表が見つかりません：' + name);
+    return sh;
+  }
+
+  function holidays(ss) {
+    var row = sheet(ss, CONFIG).getDataRange().getDisplayValues().filter(function (r) { return String(r[0]).trim() === 'HOLIDAYS'; })[0];
+    return row ? row[1] : '';
+  }
+
+  function people(ss) { return TRM_CORE.parsePeople(sheet(ss, PEOPLE).getDataRange().getDisplayValues()); }
+
+  /** 今日の対象を読み、文面を作る */
+  function build(ss, day) {
+    var master = sheet(ss, MASTER);
+    var last = master.getLastRow(), width = master.getLastColumn();
+    var cols = TRM_CORE.findColumns(master.getRange(HEADER_ROW, 1, 1, width).getDisplayValues()[0]);
+    var targets = [];
+    if (last > HEADER_ROW) {
+      var range = master.getRange(HEADER_ROW + 1, 1, last - HEADER_ROW, width);
+      var tz = ss.getSpreadsheetTimeZone();
+      var ymdOf = function (d) { return Utilities.formatDate(d, tz, 'yyyy-MM-dd'); };
+      var records = TRM_CORE.toRecords(range.getValues(), range.getDisplayValues(), cols, ymdOf, HEADER_ROW + 1);
+      targets = TRM_CORE.selectTargets(records, day);
+    }
+    var groups = TRM_CORE.groupBySm(targets, people(ss));
+    return { targets: targets, groups: groups, message: targets.length ? TRM_CORE.buildMessage(groups, SHEET_URL) : '' };
+  }
+
+  /** エラーのルームへ知らせる。送れなければ、元のエラーと一緒に投げる（Google の失敗のメールが最後の知らせ） */
+  function notifyError(e) {
+    var reason = (e && e.message) || String(e);
+    try {
+      api('post', '/rooms/' + errorRoomId() + '/messages', '【退職者の入力リマインド】うまく動きませんでした：' + reason);
+    } catch (e2) {
+      throw new Error(reason + '（エラーの知らせも送れませんでした：' + e2.message + '）');
+    }
+  }
+
+  function runUnlocked() {
+    var day = today();
+    var weekend = TRM_CORE.sendDay(day, '');
+    if (!weekend.send) return '送らない日：' + weekend.reason;
+    if (sp().getProperty(DONE_KEY) === day) return '今日は済み';
+    token();  // 鍵が無ければ、エラーのルームにも送れないので、ここで投げる
+    try {
+      var ss = book();
+      var hol = TRM_CORE.sendDay(day, holidays(ss));
+      if (!hol.send) return '送らない日：' + hol.reason;
+      var b = build(ss, day);
+      if (!b.targets.length) {
+        sp().setProperty(DONE_KEY, day);
+        return '対象なし';
+      }
+      api('post', '/rooms/' + roomId() + '/messages', b.message);
+      sp().setProperty(DONE_KEY, day);
+      return '送った：' + b.targets.length + '人';
+    } catch (e) {
+      notifyError(e);
+      return 'エラーを知らせた';
+    }
+  }
+
+  function run() {
+    var lock = LockService.getScriptLock();
+    if (!lock.tryLock(30000)) return log('ほかの動きが終わっていないので、今回は止めました');
+    try { return log(runUnlocked()); } finally { lock.releaseLock(); }
+  }
+
+  /** 送らずに、今日送るはずの文面を見せる */
+  function preview() {
+    var day = today(), ss = book();
+    var s = TRM_CORE.sendDay(day, holidays(ss));
+    var b = build(ss, day);
+    var lines = ['退職者の入力リマインド ' + TRM_VERSION + '（ためし。送っていません）'];
+    lines.push('今日：' + day + (s.send ? '' : '（本番では送らない日：' + s.reason + '）'));
+    if (sp().getProperty(DONE_KEY) === day) lines.push('（今日の分はもう済んでいます）');
+    lines.push('送り先：ルーム ' + roomId());
+    lines.push(b.targets.length ? '対象：' + b.targets.length + '人' : '対象：なし（本番では送りません）');
+    if (b.message) lines.push('----- 文面 -----', b.message);
+    return log(lines.join('\n'));
+  }
+
+  /** 設定の画面（スクリプト プロパティ）に貼った鍵を、見えない場所（ユーザー プロパティ）へ移す */
+  function storeToken() {
+    var raw = sp().getProperty(TOKEN_KEY);
+    if (!raw) return log('スクリプト プロパティ TRM_AI_TOKEN がありません');
+    var t = String(raw).replace(/\s+/g, '');
+    if (!/^[A-Za-z0-9]{20,64}$/.test(t)) return log('鍵の形ではありません');
+    up().setProperty(TOKEN_KEY, t);
+    sp().deleteProperty(TOKEN_KEY);
+    return log('しまいました');
+  }
+
+  function removeTriggers() {
+    var n = 0;
+    ScriptApp.getProjectTriggers().forEach(function (t) {
+      if (t.getHandlerFunction() === HANDLER) { ScriptApp.deleteTrigger(t); n++; }
+    });
+    return n;
+  }
+
+  /** ルームを確かめてから、毎日9時台の予約を作る（前の予約は消す） */
+  function start() {
+    token();
+    var me = api('get', '/me');
+    var roomMembers = [];
+    [roomId(), errorRoomId()].forEach(function (id, i) {
+      var ids = (api('get', '/rooms/' + id + '/members') || []).map(function (m) { return String(m.account_id); });
+      if (ids.indexOf(String(me.account_id)) < 0) throw new Error('AI業務通知がルーム ' + id + ' に入っていません');
+      if (i === 0) roomMembers = ids;
+    });
+    var outside = people(book()).filter(function (p) { return p.enabled && roomMembers.indexOf(p.id) < 0; })
+      .map(function (p) { return p.name; });
+    removeTriggers();
+    ScriptApp.newTrigger(HANDLER).timeBased().everyDays(1).atHour(9).inTimezone(TZ).create();
+    return log('予約を作りました（毎日9時台に動き、土日・会社の休みの日は送りません）' +
+      (outside.length ? '\n送り先のルームに入っていない人：' + outside.join('・') : ''));
+  }
+
+  function stop() { return log('止めました（予約を ' + removeTriggers() + ' 件消しました）'); }
+
+  return { run: run, preview: preview, storeToken: storeToken, start: start, stop: stop };
+})();
+
+function TRM_preview() { return TRM_APP.preview(); }
+function TRM_storeToken() { return TRM_APP.storeToken(); }
+function TRM_start() { return TRM_APP.start(); }
+function TRM_stop() { return TRM_APP.stop(); }
+function TRM_run() { return TRM_APP.run(); }
