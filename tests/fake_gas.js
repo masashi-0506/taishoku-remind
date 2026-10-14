@@ -55,7 +55,7 @@ function fakeGas(opts = {}) {
   const g = {
     sent: [],
     scriptProps: Object.assign({}, opts.scriptProps),
-    userProps: opts.noToken ? {} : { TRM_AI_TOKEN: 'abcdefghij0123456789ABCD' },
+    userProps: opts.noToken ? {} : { TRM_AI_TOKEN: 'abcdefghij0123456789ABCD' }, // scan-secrets: sample（試験用の偽の鍵）
     triggers: [],
   };
   const props = (store) => ({
