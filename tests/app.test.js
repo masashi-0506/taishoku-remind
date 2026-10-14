@@ -58,7 +58,7 @@ test('storeToken は形を確かめてユーザー プロパティへ移し、�
   loadGs(g.globals).TRM_storeToken();
   assert.equal(g.userProps.TRM_AI_TOKEN, 'abcdefghij0123456789ABCDEF');
   assert.equal(g.scriptProps.TRM_AI_TOKEN, undefined);
-  const bad = fakeGas({ noToken: true, scriptProps: { TRM_AI_TOKEN: '"abcdefghij0123456789ABCD"' } });
+  const bad = fakeGas({ noToken: true, scriptProps: { TRM_AI_TOKEN: '"abcdefghij0123456789ABCD"' } }); // scan-secrets: sample（試験用の偽の鍵）
   assert.match(loadGs(bad.globals).TRM_storeToken(), /鍵の形ではありません。設定の画面からは消しました/);
   assert.equal(bad.userProps.TRM_AI_TOKEN, undefined);
   assert.equal(bad.scriptProps.TRM_AI_TOKEN, undefined);  // 形が違っても、社員が見える場所に残さない
