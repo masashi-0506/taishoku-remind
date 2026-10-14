@@ -76,8 +76,73 @@ var TRM_CORE = (function () {
     return { send: true, reason: '' };
   }
 
+  /** 「週次_担当者」の表（1行目は見出し）を読む。番号は数字だけにする */
+  function parsePeople(values) {
+    return values.slice(1).filter(function (r) { return text(r[0]); }).map(function (r) {
+      return {
+        name: text(r[0]), key: normalizeName(r[0]), role: text(r[1]),
+        id: text(r[2]).replace(/\D/g, ''), enabled: r[4] === true || text(r[4]).toUpperCase() === 'TRUE'
+      };
+    });
+  }
+
+  /** 担当SMごとにまとめる。分からない担当SMの人は、部長あての「不明」の組（最後）にまとめる */
+  function groupBySm(targets, people) {
+    var active = people.filter(function (p) { return p.enabled; });
+    var groups = active.map(function (p) { return { person: p, unknown: false, items: [] }; });
+    var unknownItems = [];
+    targets.forEach(function (t) {
+      var key = normalizeName(t.sm);
+      var g = key && groups.filter(function (x) { return x.person.key === key; })[0];
+      if (g) g.items.push(t); else unknownItems.push(t);
+    });
+    var out = groups.filter(function (g) { return g.items.length; });
+    if (unknownItems.length) {
+      var manager = active.filter(function (p) { return p.role === '部長'; })[0];
+      if (!manager) throw new Error('週次_担当者に有効な部長がいません');
+      out.push({ person: manager, unknown: true, items: unknownItems });
+    }
+    out.forEach(function (g) {
+      g.items.sort(function (a, b) {
+        return a.retireYmd < b.retireYmd ? -1 : a.retireYmd > b.retireYmd ? 1 : a.row - b.row;
+      });
+    });
+    return out;
+  }
+
+  function itemLine(t, unknown) {
+    var p = t.retireYmd.split('-');
+    var place = (t.company ? t.company + '／' : '') + Number(p[1]) + '/' + Number(p[2]) + '退職';
+    return '・' + (t.code ? t.code + ' ' : '') + t.name + '（' + place + '）…' + t.missing + 'が空' +
+      (unknown ? '（担当SM：' + (t.sm || '空') + '）' : '');
+  }
+
+  /** 送る文面を作る（設計書 4. の形） */
+  function buildMessage(groups, sheetUrl) {
+    var seen = {}, lines = [];
+    groups.forEach(function (g) {
+      if (seen[g.person.id]) return;
+      seen[g.person.id] = true;
+      lines.push('[To:' + g.person.id + ']' + g.person.name + 'さん');
+    });
+    lines.push('【退職者の入力のお願い】');
+    lines.push('今月退職の方で「紹介」か「備考」が空です。入力をお願いします。');
+    lines.push('');
+    groups.forEach(function (g) {
+      lines.push(g.unknown
+        ? '■ 担当SM が空・不明（' + g.person.name + 'さん、確認をお願いします）（' + g.items.length + '人）'
+        : '■ ' + g.person.name + 'さん（' + g.items.length + '人）');
+      g.items.forEach(function (t) { lines.push(itemLine(t, g.unknown)); });
+    });
+    lines.push('');
+    lines.push('シート：' + sheetUrl);
+    lines.push('（入力が済むと、次の日から出なくなります）');
+    return lines.join('\n');
+  }
+
   return {
     findColumns: findColumns, normalizeName: normalizeName, toRecords: toRecords,
-    selectTargets: selectTargets, sendDay: sendDay
+    selectTargets: selectTargets, sendDay: sendDay,
+    parsePeople: parsePeople, groupBySm: groupBySm, buildMessage: buildMessage
   };
 })();
