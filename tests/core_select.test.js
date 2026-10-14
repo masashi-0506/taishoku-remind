@@ -17,8 +17,8 @@ test('findColumns は見出しが無ければ止める', () => {
   assert.throws(() => C.findColumns(HEAD.map(h => h === '紹介' ? '紹介可否' : h)), /見出しが見つかりません：紹介/);
 });
 test('normalizeName は 髙 と空白をそろえる', () => {
-  assert.equal(C.normalizeName(' 髙木　'), '高木');
-  assert.equal(C.normalizeName('野元 香名'), '野元香名');
+  assert.equal(C.normalizeName(' 髙田　'), '高田');
+  assert.equal(C.normalizeName('野口 花子'), '野口花子');
 });
 // 行の並び：values（生の値）と displays（見えている文字）を同じ形で作る
 function sheet(rows) {
@@ -28,9 +28,9 @@ function sheet(rows) {
 }
 test('toRecords は日付の実退職日だけを拾い、氏名が空の行を飛ばす', () => {
   const { values, displays } = sheet([
-    { 2: 'a00001', 3: '見本 太郎', 5: '野元', 6: '○○工業', 13: D('2026-10-31') },
+    { 2: 'a00001', 3: '見本 太郎', 5: '野口', 6: '○○工業', 13: D('2026-10-31') },
     { 3: '' },
-    { 2: 'a00002', 3: '見本 花子', 5: '高橋', 13: '2026/10/31' },
+    { 2: 'a00002', 3: '見本 花子', 5: '村上', 13: '2026/10/31' },
   ]);
   const r = C.toRecords(values, displays, C.findColumns(HEAD), ymd, 4);
   assert.equal(r.length, 2);
@@ -38,7 +38,7 @@ test('toRecords は日付の実退職日だけを拾い、氏名が空の行を�
   assert.equal(r[1].row, 6); assert.equal(r[1].retireYmd, '');
 });
 test('selectTargets は今月の退職で、紹介か備考が空の人だけ', () => {
-  const rec = (o) => Object.assign({ row: 4, code: 'a0', name: '見本', sm: '野元', company: '', intro: '', note: '', retireYmd: '' }, o);
+  const rec = (o) => Object.assign({ row: 4, code: 'a0', name: '見本', sm: '野口', company: '', intro: '', note: '', retireYmd: '' }, o);
   const t = C.selectTargets([
     rec({ name: '月初', retireYmd: '2026-10-01' }),
     rec({ name: '月末', retireYmd: '2026-10-31', intro: '可' }),

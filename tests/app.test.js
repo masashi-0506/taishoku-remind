@@ -2,7 +2,7 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { loadGs, plain } = require('./helpers');
 const { fakeGas } = require('./fake_gas');
-// 見本：今月退職で空の人が2人（野元・不明）。送り先 372792909、エラー 450349792
+// 見本：今月退職で空の人が2人（野口・不明）。送り先 372792909、エラー 450349792
 test('平日は1通だけ送り、済んだ日を残す', () => {
   const g = fakeGas({ today: '2026-10-14' });
   const ctx = loadGs(g.globals);
@@ -58,9 +58,10 @@ test('storeToken は形を確かめてユーザー プロパティへ移し、�
   loadGs(g.globals).TRM_storeToken();
   assert.equal(g.userProps.TRM_AI_TOKEN, 'abcdefghij0123456789ABCDEF');
   assert.equal(g.scriptProps.TRM_AI_TOKEN, undefined);
-  const bad = fakeGas({ noToken: true, scriptProps: { TRM_AI_TOKEN: 'あいう' } });
-  assert.equal(loadGs(bad.globals).TRM_storeToken(), '鍵の形ではありません');
+  const bad = fakeGas({ noToken: true, scriptProps: { TRM_AI_TOKEN: '"abcdefghij0123456789ABCD"' } });
+  assert.match(loadGs(bad.globals).TRM_storeToken(), /鍵の形ではありません。設定の画面からは消しました/);
   assert.equal(bad.userProps.TRM_AI_TOKEN, undefined);
+  assert.equal(bad.scriptProps.TRM_AI_TOKEN, undefined);  // 形が違っても、社員が見える場所に残さない
 });
 test('start は2つのルームを確かめてから予約を1つだけ作る。stop で消える', () => {
   const g = fakeGas({ today: '2026-10-14' });
@@ -79,4 +80,18 @@ test('スクリプト プロパティ TRM_ROOM_ID があれば、そちらへ送
   const g = fakeGas({ today: '2026-10-14', scriptProps: { TRM_ROOM_ID: '999' } });
   loadGs(g.globals).TRM_run();
   assert.match(g.sent[0].url, /\/rooms\/999\/messages$/);
+});
+
+test('start は鍵が AI業務通知のものでなければ止める', () => {
+  const g = fakeGas({ today: '2026-10-14', meId: 999 });
+  assert.throws(() => loadGs(g.globals).TRM_start(), /AI業務通知のものではありません/);
+  assert.equal(g.triggers.length, 0);
+});
+test('順番待ちが取れなければ、送らずにエラーのルームへ知らせる', () => {
+  const g = fakeGas({ today: '2026-10-14', lockBusy: true });
+  loadGs(g.globals).TRM_run();
+  assert.equal(g.sent.length, 1);
+  assert.match(g.sent[0].url, /\/rooms\/450349792\/messages$/);
+  assert.match(g.sent[0].body, /ほかの動きが終わらず/);
+  assert.equal(g.scriptProps.TRM_LAST_DONE, undefined);
 });

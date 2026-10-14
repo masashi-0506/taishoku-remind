@@ -88,7 +88,7 @@ var TRM_CORE = (function () {
 
   /** 担当SMごとにまとめる。分からない担当SMの人は、部長あての「不明」の組（最後）にまとめる */
   function groupBySm(targets, people) {
-    var active = people.filter(function (p) { return p.enabled; });
+    var active = people.filter(function (p) { return p.enabled && p.id; });  // 番号が空の人には [To] が送れないので外す
     var groups = active.map(function (p) { return { person: p, unknown: false, items: [] }; });
     var unknownItems = [];
     targets.forEach(function (t) {
@@ -158,6 +158,7 @@ var TRM_APP = (function () {
   var ROOM_ID = '372792909';        // 週次の担当者ルーム
   var ERROR_ROOM_ID = '450349792';  // アプリのエラー（すべて）
   var TZ = 'Asia/Tokyo';
+  var AI_ACCOUNT_ID = '11687305';   // AI業務通知
   var TOKEN_KEY = 'TRM_AI_TOKEN', DONE_KEY = 'TRM_LAST_DONE', HANDLER = 'TRM_run';
   var API = 'https://api.chatwork.com/v2';
 
@@ -252,8 +253,12 @@ var TRM_APP = (function () {
   }
 
   function run() {
-    var lock = LockService.getScriptLock();
-    if (!lock.tryLock(30000)) return log('ほかの動きが終わっていないので、今回は止めました');
+    // 週次の通知はプロジェクト全体の札（ScriptLock）を5分・15分ごとに使うので、こちらはアカウントごとの札を使う
+    var lock = LockService.getUserLock();
+    if (!lock.tryLock(30000)) {
+      notifyError(new Error('ほかの動きが終わらず、今日の分を確かめられませんでした'));
+      return log('エラーを知らせた');
+    }
     try { return log(runUnlocked()); } finally { lock.releaseLock(); }
   }
 
@@ -276,7 +281,10 @@ var TRM_APP = (function () {
     var raw = sp().getProperty(TOKEN_KEY);
     if (!raw) return log('スクリプト プロパティ TRM_AI_TOKEN がありません');
     var t = String(raw).replace(/\s+/g, '');
-    if (!/^[A-Za-z0-9]{20,64}$/.test(t)) return log('鍵の形ではありません');
+    if (!/^[A-Za-z0-9]{20,64}$/.test(t)) {
+      sp().deleteProperty(TOKEN_KEY);  // 形が違っても、社員が見える場所には残さない
+      return log('鍵の形ではありません。設定の画面からは消しました。もう一度貼ってください');
+    }
     up().setProperty(TOKEN_KEY, t);
     sp().deleteProperty(TOKEN_KEY);
     return log('しまいました');
@@ -294,6 +302,9 @@ var TRM_APP = (function () {
   function start() {
     token();
     var me = api('get', '/me');
+    if (String(me.account_id) !== AI_ACCOUNT_ID) {
+      throw new Error('鍵が AI業務通知のものではありません（' + me.name + '）。TRM_storeToken からやり直してください');
+    }
     var roomMembers = [];
     [roomId(), errorRoomId()].forEach(function (id, i) {
       var ids = (api('get', '/rooms/' + id + '/members') || []).map(function (m) { return String(m.account_id); });

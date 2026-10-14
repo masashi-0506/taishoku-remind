@@ -7,11 +7,11 @@ const jstYmd = (d) => new Date(d.getTime() + 9 * 3600 * 1000).toISOString().slic
 // 見本の行：{列番号: 値}
 function masterRows(allFilled) {
   const rows = [
-    { 2: 'a00001', 3: '見本 太郎', 5: '野元', 6: '○○工業', 13: D('2026-10-31') },           // 対象（紹介・備考が空）
+    { 2: 'a00001', 3: '見本 太郎', 5: '野口', 6: '○○工業', 13: D('2026-10-31') },           // 対象（紹介・備考が空）
     { 2: 'a00002', 3: '見本 花子', 5: '山田', 6: '△△商事', 13: D('2026-10-15'), 17: '理由' }, // 対象（不明の担当SM・紹介が空）
-    { 2: 'a00003', 3: '見本 次郎', 5: '高橋', 13: D('2026-09-30') },                           // 先月なので対象外
-    { 2: 'a00004', 3: '見本 三郎', 5: '高橋', 13: D('2026-10-20'), 16: '可', 17: '理由' },     // 埋まっている
-    { 2: 'a00005', 3: '見本 四郎', 5: '髙木' },                                                 // 退職していない
+    { 2: 'a00003', 3: '見本 次郎', 5: '村上', 13: D('2026-09-30') },                           // 先月なので対象外
+    { 2: 'a00004', 3: '見本 三郎', 5: '村上', 13: D('2026-10-20'), 16: '可', 17: '理由' },     // 埋まっている
+    { 2: 'a00005', 3: '見本 四郎', 5: '髙田' },                                                 // 退職していない
   ];
   if (allFilled) rows.forEach((r) => { if (r[13]) { r[16] = '可'; r[17] = '理由'; } });
   return rows.map((r) => { const a = new Array(HEAD.length).fill(''); Object.entries(r).forEach(([k, v]) => { a[k] = v; }); return a; });
@@ -45,10 +45,10 @@ function fakeGas(opts = {}) {
     '派遣スタッフマスタ': fakeSheet([['', '派遣社員 稼働管理マスタ（1人＝1行）'], [''], head].concat(masterRows(opts.allFilled))),
     '週次_担当者': fakeSheet([
       ['担当者', '役割', 'Chatwork_ID', 'ルームID', '有効'],
-      ['石川', '部長', '100', '372792909', true],
-      ['高橋', '担当者', '200', '372792909', true],
-      ['野元', '担当者', '300', '372792909', true],
-      ['高木', '担当者', '400\n', '372792909', true],
+      ['石田', '部長', '100', '372792909', true],
+      ['村上', '担当者', '200', '372792909', true],
+      ['野口', '担当者', '300', '372792909', true],
+      ['高田', '担当者', '400\n', '372792909', true],
     ]),
     '週次_設定': fakeSheet([['設定名', '設定値', '説明'], ['HOLIDAYS', opts.holidays || '', '会社休業日']]),
   };
@@ -65,7 +65,7 @@ function fakeGas(opts = {}) {
   });
   const defaultHttp = (url, method) => {
     if (method === 'post') return { code: 200, body: JSON.stringify({ message_id: '1' }) };
-    if (/\/me$/.test(url)) return { code: 200, body: JSON.stringify({ account_id: AI_ID }) };
+    if (/\/me$/.test(url)) return { code: 200, body: JSON.stringify({ account_id: opts.meId || AI_ID, name: opts.meId ? 'ほかの人' : 'AI業務通知' }) };
     const m = url.match(/\/rooms\/(\d+)\/members$/);
     if (m) {
       const ids = (m[1] === opts.notMemberOf ? [] : [AI_ID]).concat([100, 200, 300, 400]);
@@ -115,7 +115,10 @@ function fakeGas(opts = {}) {
       getProjectTriggers: () => g.triggers.slice(),
       deleteTrigger: (t) => { const i = g.triggers.indexOf(t); if (i >= 0) g.triggers.splice(i, 1); },
     },
-    LockService: { getScriptLock: () => ({ tryLock: () => true, waitLock: () => {}, releaseLock: () => {} }) },
+    LockService: {
+      getScriptLock: () => ({ tryLock: () => !opts.lockBusy, waitLock: () => {}, releaseLock: () => {} }),
+      getUserLock: () => ({ tryLock: () => !opts.lockBusy, waitLock: () => {}, releaseLock: () => {} }),
+    },
     Session: { getEffectiveUser: () => ({ getEmail: () => 'm44468008@gmail.com' }) },
   };
   return g;
